@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Create from prompts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{% include "_icons.html" %}
+
+<header class="top">
+  <div class="wrap top-in">
+    <a class="brand" href="/remake">
+      <svg viewBox="0 0 40 40" aria-hidden="true">
+        <rect x="5" y="16" width="30" height="19" rx="3.5" fill="#fff" stroke="#1e1a17" stroke-width="2.4"/>
+        <path d="M17 21.5v8l7-4z" fill="#ff5b3a" stroke="#1e1a17" stroke-width="1.8" stroke-linejoin="round"/>
+        <g transform="rotate(-16 5 16)"><rect x="5" y="9" width="30" height="7" rx="1.5" fill="#ffc83d" stroke="#1e1a17" stroke-width="2.4"/>
+          <path d="M12 9l-4 7M20 9l-4 7M28 9l-4 7M36 9l-4 7" stroke="#1e1a17" stroke-width="2.4"/></g>
+      </svg>
+      <span>Cartoon Shorts Studio</span>
+    </a>
+    <nav class="tabs">
+      <a href="/remake"><svg class="ic"><use href="#i-refresh"/></svg>Remake a video</a>
+      <a href="/" class="on"><svg class="ic"><use href="#i-spark"/></svg>Create from prompts</a>
+    </nav>
+    <div class="end">
+      <span id="tokenState" class="pill {{ 'ok' if has_token else 'warn' }}">{{ 'API key set' if has_token else 'No API key: demo only' }}</span>
+      <button class="btn small" onclick="settings.showModal()"><svg class="ic"><use href="#i-gear"/></svg>Settings</button>
+    </div>
+  </div>
+</header>
+
+<main class="wrap layout studio">
+<div>
+  <div class="intro">
+    <h1>Create from prompts</h1>
+    <p class="lead">Describe your characters and scenes. AI makes each clip, and the app joins them into a captioned vertical short.</p>
+  </div>
+
+  <section class="panel block">
+    <h2>Start from a template</h2>
+    <p class="hint">Fills in every field below with an example you can change.</p>
+    <div class="row" style="align-items:center">
+      <select id="preset" aria-label="Template">
+        <option value="monkeys">Cute monkey couple: "POV: she's mad but still loves you"</option>
+        <option value="blank">Blank project</option>
+      </select>
+      <button class="btn" style="flex:0 0 auto" onclick="applyPreset()">Load template</button>
+    </div>
+  </section>
+
+  <section class="panel block">
+    <h2>Look and characters</h2>
+    <p class="hint">Added to every scene, so the characters stay the same from clip to clip.</p>
+    <label for="style">Art style</label>
+    <textarea id="style" rows="3"></textarea>
+    <label for="characters">Characters</label>
+    <textarea id="characters" rows="4"></textarea>
+    <label for="negative">Things to avoid</label>
+    <input type="text" id="negative">
+  </section>
+
+  <section class="panel block">
+    <h2>Scenes</h2>
+    <p class="hint">Each scene becomes one AI clip. They're joined in order.</p>
+    <div id="scenes"></div>
+    <button class="btn small" onclick="addScene()"><svg class="ic"><use href="#i-plus"/></svg>Add scene</button>
+  </section>
+
+  <section class="panel block">
+    <h2>Caption and sound</h2>
+    <label for="caption">Caption on top</label>
+    <textarea id="caption" rows="2"></textarea>
+    <div class="row">
+      <div><label for="caption_size">Caption size</label><input type="text" id="caption_size" value="52"></div>
+      <div><label for="caption_color">Caption colour</label><input type="text" id="caption_color" value="#FFFFFF"></div>
+      <div><label for="layout">Layout</label>
+        <select id="layout">
+          <option value="letterbox">Black bars, like the reference</option>
+          <option value="fill">Fill the whole screen</option>
+        </select></div>
+    </div>
+    <label for="music">Background music (optional)</label>
+    <input type="file" id="music" accept="audio/*">
+    <div class="row" style="align-items:end">
+      <div><label for="music_volume">Music volume (0–1)</label><input type="text" id="music_volume" value="0.6"></div>
+      <div><label style="font-weight:700"><input type="checkbox" id="keep_audio" checked> Keep the AI clip's own sound</label></div>
+    </div>
+  </section>
+</div>
+
+<aside>
+  <section class="panel block">
+    <h2>Generate</h2>
+    <label for="provider">Engine</label>
+    <select id="provider" onchange="syncProvider()">
+      <option value="replicate">AI video (Replicate)</option>
+      <option value="demo">Demo: free placeholder clips</option>
+    </select>
+    <div id="modelBox">
+      <label for="model">AI model</label>
+      <select id="model">
+        {% for id, label in models.items() %}<option value="{{ id }}">{{ label }}</option>{% endfor %}
+        <option value="__custom">Other Replicate model…</option>
+      </select>
+      <input type="text" id="customModel" placeholder="owner/model-name" style="display:none;margin-top:8px">
+      <div class="row">
+        <div><label for="aspect">Clip shape</label>
+          <select id="aspect"><option>16:9</option><option>9:16</option><option>1:1</option></select></div>
+        <div><label for="extra_json">Extra inputs (JSON)</label>
+          <input type="text" id="extra_json" placeholder='{"seed": 42}'></div>
+      </div>
+    </div>
+    <p></p>
+    <button class="btn primary big" id="go" onclick="generate()"><svg class="ic"><use href="#i-film"/></svg>Generate video</button>
+    <p class="hint" id="progress"></p>
+    <div id="log" class="log"></div>
+  </section>
+
+  <section class="panel block">
+    <h2>Result</h2>
+    <div class="phone"><div class="screen"><video id="result" controls></video></div></div>
+    <p class="center" style="margin:18px 0 0"><a id="download" class="btn small" download style="display:none"><svg class="ic"><use href="#i-download"/></svg>Download video</a></p>
+  </section>
+
+  <section class="panel block">
+    <h2>Recent videos <button class="icon-btn" onclick="loadGallery()" title="Refresh"><svg class="ic"><use href="#i-refresh"/></svg></button></h2>
+    <div id="gallery" class="gallery"></div>
+  </section>
+</aside>
+</main>
+
+<dialog id="settings">
+  <h2>Settings</h2>
+  <p class="hint">AI video needs a far bigger graphics card than a normal PC has, so the app sends prompts to
+    <b>Replicate</b>, which runs Kling, Veo, Hailuo, Seedance and Wan. Make an account at
+    <a href="https://replicate.com" target="_blank">replicate.com</a>, add billing, then copy your token from
+    <a href="https://replicate.com/account/api-tokens" target="_blank">Account → API tokens</a>.
+    It's stored only on this PC, in <code>config.json</code>.</p>
+  <label for="token" style="margin-top:16px">Replicate API token</label>
+  <input type="password" id="token" placeholder="r8_...">
+  <p style="display:flex;gap:10px;justify-content:flex-end;margin:20px 0 0">
+    <button class="btn" onclick="settings.close()">Cancel</button>
+    <button class="btn primary" onclick="saveToken()">Save</button>
+  </p>
+</dialog>
+
+<script>
+const PRESETS = {
+  monkeys: {
+    style: "Cute 3D animated cartoon, Pixar-like quality, soft warm cinematic lighting, shallow depth of field, cozy living room with a beige couch and blurred green plants in the background, smooth natural motion, highly detailed fur",
+    characters: "GIRL: a small baby monkey with light brown fur, big expressive brown eyes and a pink flower on the left side of her head. BOY: a small baby monkey with light brown fur, big brown eyes, wearing a navy blue baseball cap with a small yellow emblem and a navy blue tie. They sit side by side on the couch, girl on the left, boy on the right",
+    negative: "blurry, distorted faces, extra limbs, text, watermark, low quality, realistic monkeys",
+    caption: "POV: When she's mad at you\nbut still loves you 😅❤️",
+    scenes: [
+      {prompt: "The girl monkey sits with her arms crossed, pouting and frowning, turning her head away. The boy monkey looks at her nervously with big worried eyes and lifts a hand as if trying to explain.", duration: 5},
+      {prompt: "Close-up: the boy monkey leans closer with puppy-dog eyes and gently pokes her arm. The girl monkey stays grumpy, glancing at him from the corner of her eye.", duration: 5},
+      {prompt: "The girl monkey can't stay mad: she softens, blushes and leans her head on the boy's shoulder while still pretending to frown. The boy monkey blushes and smiles happily.", duration: 5},
+    ],
+  },
+  blank: { style: "Cute 3D animated cartoon, Pixar-like quality, soft cinematic lighting", characters: "", negative: "blurry, distorted, text, watermark", caption: "", scenes: [{prompt: "", duration: 5}] },
+};
+const $ = id => document.getElementById(id);
+let sceneN = 0;
+
+function addScene(s = {prompt: "", duration: 5}) {
+  const n = ++sceneN, div = document.createElement("div");
+  div.className = "scene"; div.dataset.n = n;
+  div.innerHTML = `
+    <div class="head"><span>Scene</span><button class="icon-btn" title="Remove scene" onclick="this.closest('.scene').remove();renumber()"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <label>What happens (action, emotion, camera)</label>
+    <textarea class="sp"></textarea>
+    <div class="row">
+      <div><label>Length (s)</label><select class="sd"><option>5</option><option>6</option><option>8</option><option>10</option></select></div>
+      <div><label>Start image (optional)</label><input type="file" class="si" accept="image/*"></div>
+      <div><label>…or use my own clip</label><input type="file" class="sv" accept="video/*"></div>
+    </div>
+    <div class="hint">A start image (e.g. your characters) makes every scene look like the same characters.</div>`;
+  div.querySelector(".sp").value = s.prompt;
+  div.querySelector(".sd").value = String(s.duration);
+  $("scenes").appendChild(div); renumber();
+}
+function renumber() { document.querySelectorAll(".scene .head span").forEach((el, i) => el.textContent = "Scene " + (i + 1)); }
+
+function applyPreset() {
+  const p = PRESETS[$("preset").value];
+  ["style", "characters", "negative", "caption"].forEach(k => $(k).value = p[k]);
+  $("scenes").innerHTML = ""; p.scenes.forEach(addScene);
+}
+function syncProvider() {
+  $("modelBox").style.display = $("provider").value === "demo" ? "none" : "";
+  $("customModel").style.display = $("model").value === "__custom" ? "" : "none";
+}
+$("model").onchange = syncProvider;
+
+async function saveToken() {
+  const r = await fetch("/api/settings", {method: "POST", headers: {"Content-Type": "application/json"},
+    body: JSON.stringify({replicate_token: $("token").value})}).then(r => r.json());
+  $("tokenState").textContent = r.has_token ? "API key set" : "No API key: demo only";
+  $("tokenState").className = "pill " + (r.has_token ? "ok" : "warn");
+  $("token").value = ""; settings.close();
+}
+
+async function generate() {
+  const fd = new FormData(), scenes = [];
+  document.querySelectorAll(".scene").forEach((el, i) => {
+    const sc = {prompt: el.querySelector(".sp").value, duration: +el.querySelector(".sd").value};
+    const img = el.querySelector(".si").files[0], vid = el.querySelector(".sv").files[0];
+    if (img) { sc.image_key = "img" + i; fd.append(sc.image_key, img); }
+    if (vid) { sc.video_key = "vid" + i; fd.append(sc.video_key, vid); }
+    if (sc.prompt.trim() || vid) scenes.push(sc);
+  });
+  if (!scenes.length) return alert("Add at least one scene prompt.");
+  if ($("music").files[0]) fd.append("music", $("music").files[0]);
+  let model = $("model").value;
+  if (model === "__custom") model = $("customModel").value.trim();
+  const project = {provider: $("provider").value, model, aspect: $("aspect").value, extra_json: $("extra_json").value,
+    style: $("style").value, characters: $("characters").value, negative: $("negative").value, scenes,
+    caption: $("caption").value, caption_size: $("caption_size").value, caption_color: $("caption_color").value,
+    layout: $("layout").value, keep_audio: $("keep_audio").checked, music_volume: $("music_volume").value};
+  fd.append("project", JSON.stringify(project));
+  $("go").disabled = true; $("log").textContent = ""; $("download").style.display = "none";
+  const {job_id} = await fetch("/api/generate", {method: "POST", body: fd}).then(r => r.json());
+  const timer = setInterval(async () => {
+    const j = await fetch("/api/status/" + job_id).then(r => r.json());
+    $("log").textContent = j.log.join("\n"); $("log").scrollTop = 1e9;
+    $("progress").textContent = j.status === "running" ? j.progress + "… AI clips usually take 1–5 minutes each" : "";
+    if (j.status !== "running") {
+      clearInterval(timer); $("go").disabled = false;
+      if (j.result) { $("result").src = j.result; $("download").href = j.result; $("download").style.display = ""; loadGallery(); }
+    }
+  }, 2000);
+}
+
+async function loadGallery() {
+  const vids = await fetch("/api/gallery").then(r => r.json());
+  $("gallery").innerHTML = vids.slice(0, 9).map(v => `<a href="${v}" target="_blank"><video src="${v}#t=0.5" muted preload="metadata"></video></a>`).join("");
+}
+
+applyPreset(); syncProvider(); loadGallery();
+{% if not has_token %}$("provider").value = "demo"; syncProvider();{% endif %}
+</script>
+</body>
+</html>
