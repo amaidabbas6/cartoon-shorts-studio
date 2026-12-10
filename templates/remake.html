@@ -161,14 +161,27 @@
       <p class="lead">Do these in order on the free websites. Every card has the file to attach and the exact prompt to paste.</p>
       <div class="progress"><div class="bar teal"><i id="doneBar"></i></div><span id="doneTxt"></span></div>
       <div class="inline">
+        <label for="maxclip">Longest clip my video site makes</label>
+        <select id="maxclip">
+          <option value="5">5 seconds</option><option value="6">6 seconds</option>
+          <option value="8">8 seconds</option><option value="10">10 seconds</option>
+          <option value="15">15 seconds</option><option value="20">20 seconds</option>
+          <option value="30">30 seconds</option>
+        </select>
+      </div>
+      <div class="inline">
         <label for="parts">Number of clips</label>
         <select id="parts">
           <option value="auto">Automatic</option>
           <option value="1">1 clip</option><option value="2">2 clips</option>
           <option value="3">3 clips</option><option value="4">4 clips</option>
+          <option value="5">5 clips</option><option value="6">6 clips</option>
+          <option value="7">7 clips</option><option value="8">8 clips</option>
+          <option value="9">9 clips</option><option value="10">10 clips</option>
+          <option value="11">11 clips</option><option value="12">12 clips</option>
         </select>
-        <span class="hint" id="partsHint" style="margin:0"></span>
       </div>
+      <p class="hint" id="partsHint" style="margin:-8px 0 20px"></p>
       <div id="tasks"></div>
     </div>
 
@@ -266,7 +279,7 @@ const PLACES = [
 const EMOJIS = ["😂", "❤️", "😤", "🥺", "😍", "😭", "✨", "🙈", "💔", "😅"];
 const STEPS = ["Original", "Characters", "Story", "Make clips", "Finish"];
 const LETTERS = "ABCD", BADGES = ["var(--coral)", "var(--teal)", "var(--sun)", "var(--plum)"];
-const FIELDS = ["setting", "style", "negative", "start", "end", "camera", "parts", "caption", "capsize", "capcolor", "layout", "volume"];
+const FIELDS = ["setting", "style", "negative", "start", "end", "camera", "maxclip", "parts", "caption", "capsize", "capcolor", "layout", "volume"];
 const FINISH = ["caption", "capsize", "capcolor", "layout", "volume"];
 
 const $ = id => document.getElementById(id);
@@ -291,13 +304,19 @@ function captionSizeHint() {
   const c = A.layout.caption;   // the original caption's height, assuming two lines
   return c ? Math.round(Math.min(80, Math.max(40, (c.bottom - c.top) * 1920 / 2.1))) : 56;
 }
+// The longest clip the user's video site can make. Remembered across remakes.
+const MAX_CLIPS = ["5", "6", "8", "10", "15", "20", "30"];
+function savedMaxClip() {
+  const v = localStorage.getItem("maxClip");
+  return MAX_CLIPS.includes(v) ? v : "10";
+}
 function blankState() {
   const p = lastLook;
   return {
     step: 1, done: {},
     chars: p ? clone(p.chars) : [{name: "", role: "", look: ""}, {name: "", role: "", look: ""}],
     setting: p ? p.setting : "", style: p ? p.style : DEFAULT_STYLE, negative: p ? p.negative : DEFAULT_NEG,
-    start: "", end: "", camera: "", parts: "auto", caption: "",
+    start: "", end: "", camera: "", maxclip: savedMaxClip(), parts: "auto", caption: "",
     beats: A.beats.map(b => ({start: b.start, end: b.end, text: ""})),
     capsize: String(captionSizeHint()), capcolor: "#ffffff", layout: "same", sound: "none", volume: "1", match: true, keep: false,
   };
@@ -306,6 +325,8 @@ function normalise() {
   S.chars = (S.chars && S.chars.length ? S.chars : [{}]).map(c => ({name: c.name || "", role: c.role || "", look: c.look || ""}));
   S.beats = (S.beats || []).map(b => ({start: +b.start || 0, end: +b.end || 0, text: b.text || ""}));
   S.done = S.done || {};
+  if (!MAX_CLIPS.includes(String(S.maxclip))) S.maxclip = savedMaxClip();
+  S.maxclip = String(S.maxclip);
   if (!/^#[0-9a-f]{6}$/i.test(S.capcolor || "")) S.capcolor = "#ffffff";
 }
 function save() {
@@ -631,16 +652,20 @@ function clipShape() {
   return r >= 1.4 ? "16:9" : r <= 0.75 ? "9:16" : "1:1";
 }
 function planParts() {
-  const dur = A.duration;
-  const n = S.parts === "auto" ? Math.max(1, Math.ceil(dur / 10 - 0.05)) : +S.parts;
+  // Automatic: as few clips as possible, none longer than the site's limit.
+  // Cuts go at the start of a story beat when one is close, so no action is split in half.
+  const dur = A.duration, max = +S.maxclip || 10;
+  const n = S.parts === "auto" ? Math.max(1, Math.ceil(dur / max - 0.05)) : +S.parts;
+  const fits = S.parts === "auto" ? max + 0.05 : Infinity;
   const beats = S.beats.filter(b => b.end > b.start).sort((a, b) => a.start - b.start);
   const cands = beats.map(b => b.start).filter(t => t > 0.5 && t < dur - 0.5);
   const cuts = [];
   for (let k = 1; k < n; k++) {
-    const target = dur * k / n, prev = cuts.length ? cuts[cuts.length - 1] : 0;
-    const ok = cands.filter(t => t > prev + 0.5);
+    const prev = cuts.length ? cuts[cuts.length - 1] : 0, left = n - k;
+    const share = (dur - prev) / (left + 1), target = prev + share;   // an equal share of what is left
+    const ok = cands.filter(t => t - prev >= share * 0.75 && t - prev <= fits && dur - t <= fits * left);
     let best = ok.length ? ok.reduce((a, b) => Math.abs(b - target) < Math.abs(a - target) ? b : a) : target;
-    if (Math.abs(best - target) > dur / n / 2) best = target;
+    if (Math.abs(best - target) > share * 0.25) best = target;
     cuts.push(+best.toFixed(1));
   }
   const edges = [0, ...cuts, dur];
@@ -674,6 +699,15 @@ function clipPrompt(part) {
           "Smooth, gentle, natural motion. The characters keep exactly the same look the whole time."]
     .filter(Boolean).join("\n");
 }
+// Seconds to set on the video site: the part's length rounded up (a little too long is
+// trimmed to fit at the end; too short would have to be slowed down).
+// A part a fraction over the limit (from rounding) is made at the limit; the app's
+// "match the original's length" option speeds it up by that tiny amount.
+function clipSeconds(p) {
+  const len = p.end - p.start, max = +S.maxclip || 10;
+  if (len > max && len <= max + 0.35) return max;
+  return Math.max(3, Math.ceil(len - 0.05));
+}
 function buildTasks() {
   const base = `/remakes/${A.id}/`, shape = clipShape(), parts = planParts(), n = parts.length;
   const pics = ["ChatGPT", "https://chatgpt.com"], gem = ["Gemini", "https://gemini.google.com"];
@@ -688,7 +722,7 @@ function buildTasks() {
      tags: [], prompt: picPrompt("end"), links: [pics, gem]},
   ];
   parts.forEach((p, i) => {
-    const sec = p.end - p.start <= 6.5 ? 5 : 10, last = i === n - 1;
+    const sec = clipSeconds(p), last = i === n - 1;
     const frames = i === 0 ? `Start frame: <b>picture 1</b>${last ? ", end frame: <b>picture 2</b>" : ""}`
       : `Start frame: <b>the last frame of clip ${i}</b> (pause at its very end and take a screenshot, or use Kling's Extend)${last ? ", end frame: <b>picture 2</b>" : ""}`;
     tasks.push({key: `clip${i + 1}of${n}`, title: n === 1 ? "The video clip" : `Video clip ${i + 1} of ${n}`, where: "Kling, Hailuo or Veo",
@@ -701,8 +735,12 @@ function buildTasks() {
   return tasks;
 }
 function renderTasks() {
-  const tasks = buildTasks(), parts = planParts().length;
-  $("partsHint").textContent = `${fmt(A.duration)} s video, so ${parts} clip${parts > 1 ? "s" : ""} of up to 10 s`;
+  const tasks = buildTasks(), plan = planParts(), parts = plan.length, max = +S.maxclip;
+  const tooLong = plan.filter(p => clipSeconds(p) > max).length;
+  $("partsHint").textContent = tooLong
+    ? `${fmt(A.duration)} s video in ${parts} clip${parts > 1 ? "s" : ""}: ${tooLong === parts ? "each" : tooLong} is longer than ${max} s. Choose Automatic, or more clips.`
+    : `${fmt(A.duration)} s video, so ${parts} clip${parts > 1 ? "s" : ""} of up to ${max} s. Each card says how many seconds to set.`;
+  $("partsHint").classList.toggle("warn", !!tooLong);
   const open = new Set([...document.querySelectorAll("#tasks details[open]")].map(d => d.dataset.k));
   const done = tasks.filter(t => S.done[t.key]).length;
   $("doneTxt").textContent = `${done} of ${tasks.length} done`;
@@ -880,7 +918,8 @@ FIELDS.forEach(k => $(k).addEventListener("input", () => {
   if (k === "volume") $("volumeVal").textContent = Math.round(S.volume * 100) + "%";
   if (k === "style") renderStyleSeg();
   if (k === "setting") renderChips();
-  if (k === "parts") { renderTasks(); renderSlots(); }
+  if (k === "maxclip") localStorage.setItem("maxClip", S.maxclip);
+  if (k === "parts" || k === "maxclip") { renderTasks(); renderSlots(); }
   if (FINISH.includes(k)) { clearResult(); renderPreview(); }
   save();
 }));

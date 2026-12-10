@@ -16,3 +16,6 @@ reference_end_frame.jpg
 # Your saved characters and logs
 characters.json
 *.log
+
+# Your own videos
+cartoon_videos/

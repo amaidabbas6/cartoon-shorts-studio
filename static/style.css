@@ -81,6 +81,7 @@ h1 { font: 600 clamp(28px, 3.3vw, 38px)/1.1 var(--display); letter-spacing: -.01
 .h2 { font: 600 21px/1.2 var(--display); margin: 32px 0 12px; letter-spacing: -.005em; }
 h3 { font: 800 17px/1.3 var(--text); margin: 0; }
 .hint { color: var(--muted); font-size: 14px; margin: 6px 0 0; }
+.hint.warn { color: var(--danger); font-weight: 700; }
 .center { text-align: center; }
 
 /* ---------------------------------------------------------------- form controls */
