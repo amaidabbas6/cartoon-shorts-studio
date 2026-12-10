@@ -138,22 +138,20 @@ def _clean(src, w, h, dur, how, log, work):
         how = "remove"
     if how not in ("remove", "zoom"):
         return src, ""
-    boxes = watermark.detect(src, w, h, dur)
     name = os.path.basename(src)
-    if not boxes:
+    log(f"  looking for watermarks on {name}")
+    logos = watermark.find(src, w, h, dur, log)
+    if not logos:
         log(f"  no watermark found on {name}")
         return src, ""
-    spots = f"{len(boxes)} watermark{'s' if len(boxes) > 1 else ''}"
+    spots = f"{len(logos)} watermark{'s' if len(logos) > 1 else ''}"
     if how == "zoom":
-        z = watermark.zoom_filter(boxes, w, h)
+        z = watermark.zoom_filter(watermark.boxes_of(logos), w, h)
         if z:
             log(f"  zooming past {spots} on {name}")
             return src, z + ","
         log(f"  {spots} on {name} are too far in to zoom past, so removing them instead")
     log(f"  removing {spots} from {name}")
-    logos = watermark.measure(src, w, h, dur, boxes)
-    if not logos:
-        return src, ""
     return watermark.remove(src, work, w, h, logos), ""
 
 

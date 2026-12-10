@@ -16,12 +16,14 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 
+import numpy as np
 from PIL import Image, ImageChops, ImageDraw, ImageStat
 
 from composer import FFMPEG, TEXT_FONTS, _font, probe, run
 
 AW = 180            # width of the low-res copy used for measuring
 DARK = 28           # pixel value at or below which a pixel counts as "black bar"
+BAR_MAX = 8         # a black bar row is really black: its typical pixel is at most this
 SHEET_MAX = 12      # frames on the frame sheet
 
 
@@ -64,10 +66,12 @@ def _detect_layout(frames, h):
         for i, v in enumerate(getattr(col, "get_flattened_data", col.getdata)()):
             acc[i] += v
     frac = [a / (255 * len(sample)) for a in acc]  # share of non-black pixels per row
+    # a dark scene (a navy blanket, a night sky) is dark but not pure black like a bar
+    med = np.median(np.stack([np.asarray(f) for f in sample]), axis=(0, 2))
 
     best, start, end, gap = (0, 0), None, None, 0
     for i, v in enumerate(frac + [0.0] * 4):  # sentinel rows close the last run
-        if v > 0.5:
+        if v > 0.5 or (i < h and med[i] > BAR_MAX):
             start = i if start is None else start
             end, gap = i, 0
         elif start is not None:

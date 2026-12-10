@@ -15,7 +15,10 @@ reference_end_frame.jpg
 
 # Your saved characters and logs
 characters.json
+characters/
 *.log
 
 # Your own videos
 cartoon_videos/
+# Logos the app learned from your own clips (the Kling ones ship with the app)
+watermarks/learned_*

@@ -26,7 +26,8 @@ UPLOADS = os.path.join(ROOT, "uploads")
 REMAKES = os.path.join(ROOT, "remakes")
 CONFIG = os.path.join(ROOT, "config.json")
 CHARACTERS = os.path.join(ROOT, "characters.json")
-for d in (OUT, UPLOADS, REMAKES):
+CHARPICS = os.path.join(ROOT, "characters")  # pictures of your finished characters
+for d in (OUT, UPLOADS, REMAKES, CHARPICS):
     os.makedirs(d, exist_ok=True)
 
 app = Flask(__name__)
@@ -267,6 +268,30 @@ def characters_save():
     sets[name] = body.get("data") or {}
     _write_json(CHARACTERS, sets)
     return jsonify(sets)
+
+
+@app.post("/api/charpic")
+def charpic_upload():
+    """Save a picture of the user's finished characters (a character sheet, or picture 1
+    from a video they made). It is attached to the picture prompts so every video keeps
+    the same characters."""
+    f = request.files.get("file")
+    if not f:
+        return jsonify(error="No picture received."), 400
+    from PIL import Image, ImageOps
+    try:
+        img = ImageOps.exif_transpose(Image.open(f.stream)).convert("RGB")
+    except Exception:
+        return jsonify(error="That file isn't a picture the app can read."), 400
+    img.thumbnail((1600, 1600))
+    name = f"characters_{uuid.uuid4().hex[:8]}.png"
+    img.save(os.path.join(CHARPICS, name))
+    return jsonify(file=name)
+
+
+@app.get("/characters/<path:name>")
+def charpic_file(name):
+    return send_from_directory(CHARPICS, name)
 
 
 def run_remake_job(job_id, rid, opts, clips, music):

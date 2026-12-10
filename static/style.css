@@ -343,3 +343,17 @@ dialog h2 { font: 600 24px var(--display); margin: 0 0 8px; }
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
+
+/* characters picture (step 2) */
+.charpic { margin-bottom: 16px; }
+.charpic:has(img) { display: flex; gap: 16px; align-items: center; padding: 12px; border: 2px solid var(--hair); border-radius: 16px; background: var(--panel); }
+.charpic img { width: 200px; max-height: 150px; object-fit: cover; border-radius: 12px; flex: none; }
+.charpic-text p { margin: 4px 0 10px; }
+.charpic .row-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.charpic-empty { display: flex; gap: 14px; align-items: center; width: 100%; padding: 16px 18px; text-align: left; cursor: pointer;
+  border: 2px dashed var(--hair); border-radius: 16px; background: var(--panel); font: inherit; color: inherit; }
+.charpic-empty:hover { border-color: var(--coral); }
+.charpic-empty > .ic { width: 26px; height: 26px; flex: none; }
+.charpic-empty > span { display: flex; flex-direction: column; gap: 2px; }
+.charpic-empty .hint { margin: 0; }
+@media (max-width: 600px) { .charpic:has(img) { flex-direction: column; align-items: stretch; } .charpic img { width: 100%; max-height: 220px; } }
