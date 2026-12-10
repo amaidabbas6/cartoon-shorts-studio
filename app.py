@@ -298,7 +298,7 @@ def run_remake_job(job_id, rid, opts, clips, music):
                 caption_color=opts.get("caption_color") or "#FFFFFF", log=log, center_y=center_y,
                 caption_center_y=caption_y,
                 target_duration=a.get("duration") if opts.get("match_length") else None,
-                clean=opts.get("watermark", "blur"))
+                clean=opts.get("watermark", "remove"))
         job["result"] = f"/output/{name}"
         job["status"] = "done"
         log(f"Done! Saved to output\\{name}")

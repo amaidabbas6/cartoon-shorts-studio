@@ -132,30 +132,36 @@ def render_caption(text, video_top, path, size=58, color="#FFFFFF", shadow=True,
 
 
 # ---------------------------------------------------------------- video
-def _clean(src, w, h, dur, how, log):
-    """ffmpeg filters that remove the clip's watermarks ("" when there are none)."""
-    if how not in ("blur", "zoom"):
-        return ""
+def _clean(src, w, h, dur, how, log, work):
+    """Take the clip's watermarks off. Returns (clip to use, extra ffmpeg filters)."""
+    if how == "blur":              # older saved setting
+        how = "remove"
+    if how not in ("remove", "zoom"):
+        return src, ""
     boxes = watermark.detect(src, w, h, dur)
     name = os.path.basename(src)
     if not boxes:
         log(f"  no watermark found on {name}")
-        return ""
+        return src, ""
     spots = f"{len(boxes)} watermark{'s' if len(boxes) > 1 else ''}"
     if how == "zoom":
         z = watermark.zoom_filter(boxes, w, h)
         if z:
             log(f"  zooming past {spots} on {name}")
-            return z + ","
-        log(f"  {spots} on {name} are too far in to zoom past, so blurring them instead")
+            return src, z + ","
+        log(f"  {spots} on {name} are too far in to zoom past, so removing them instead")
     log(f"  removing {spots} from {name}")
-    return watermark.blur_filter(boxes) + ","
+    logos = watermark.measure(src, w, h, dur, boxes)
+    if not logos:
+        return src, ""
+    return watermark.remove(src, work, w, h, logos), ""
 
 
 def _normalise(src, dst, layout, video_h, keep_audio, log, video_top=None, clean="off"):
     """Scale one clip onto the 1080x1920 canvas with a uniform audio track."""
     w, h, dur, has_audio = probe(src)
-    vf = _clean(src, w, h, dur, clean, log)
+    name = os.path.basename(src)
+    src, vf = _clean(src, w, h, dur, clean, log, dst + ".clean.mp4")
     if layout == "fill":  # crop to fill the whole vertical frame
         vf += f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
     else:  # letterbox, like the reference video
@@ -170,7 +176,7 @@ def _normalise(src, dst, layout, video_h, keep_audio, log, video_top=None, clean
         amap = ["-map", "0:v:0", "-map", "1:a:0"]
     cmd += ["-vf", vf, *amap, "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
             "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "160k", "-shortest", dst]
-    log(f"  preparing clip {os.path.basename(src)} ({w}x{h}, {dur:.1f}s)")
+    log(f"  preparing clip {name} ({w}x{h}, {dur:.1f}s)")
     run(cmd)
 
 
@@ -180,7 +186,7 @@ def compose(clips, output, caption="", layout="letterbox", keep_clip_audio=True,
     """center_y: where the clip's middle sits, as a share of the height (letterbox only;
     None = centred). caption_center_y: same for the caption (None = just above the clip).
     target_duration: speed the video up/down to this length (seconds).
-    clean: remove the clips' watermarks: "blur", "zoom" or "off" (see watermark.py)."""
+    clean: remove the clips' watermarks: "remove", "zoom" or "off" (see watermark.py)."""
     if not clips:
         raise ValueError("No clips to compose")
     w, h, _, _ = probe(clips[0])

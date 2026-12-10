@@ -210,7 +210,7 @@
       <div class="field">
         <div class="label">Watermarks</div>
         <div class="seg" id="wmSeg">
-          <button data-act="wm" data-v="blur">Remove</button>
+          <button data-act="wm" data-v="remove">Remove</button>
           <button data-act="wm" data-v="zoom">Zoom past them</button>
           <button data-act="wm" data-v="off">Leave them</button>
         </div>
@@ -327,14 +327,14 @@ function blankState() {
     setting: p ? p.setting : "", style: p ? p.style : DEFAULT_STYLE, negative: p ? p.negative : DEFAULT_NEG,
     start: "", end: "", camera: "", maxclip: savedMaxClip(), parts: "auto", caption: "",
     beats: A.beats.map(b => ({start: b.start, end: b.end, text: ""})),
-    capsize: String(captionSizeHint()), capcolor: "#ffffff", layout: "same", sound: "none", volume: "1", match: true, keep: false, wm: "blur",
+    capsize: String(captionSizeHint()), capcolor: "#ffffff", layout: "same", sound: "none", volume: "1", match: true, keep: false, wm: "remove",
   };
 }
 function normalise() {
   S.chars = (S.chars && S.chars.length ? S.chars : [{}]).map(c => ({name: c.name || "", role: c.role || "", look: c.look || ""}));
   S.beats = (S.beats || []).map(b => ({start: +b.start || 0, end: +b.end || 0, text: b.text || ""}));
   S.done = S.done || {};
-  if (!["blur", "zoom", "off"].includes(S.wm)) S.wm = "blur";
+  if (!["remove", "zoom", "off"].includes(S.wm)) S.wm = "remove";
   if (!MAX_CLIPS.includes(String(S.maxclip))) S.maxclip = savedMaxClip();
   S.maxclip = String(S.maxclip);
   if (!/^#[0-9a-f]{6}$/i.test(S.capcolor || "")) S.capcolor = "#ffffff";
@@ -812,7 +812,7 @@ function removeClip(i) {
 function renderWm() {
   $("wmSeg").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === S.wm));
   $("wmHint").textContent = {
-    blur: "The app finds the logos video sites add (like Kling's) and paints them out from the picture around them.",
+    remove: "The app finds the logos video sites add (like Kling's) and takes them off, bringing back the sharp picture underneath. No blur.",
     zoom: "Zooms in a little, just enough that the logos are outside the picture. Cleanest, but trims the edges.",
     off: "Keeps your clips exactly as they are.",
   }[S.wm];

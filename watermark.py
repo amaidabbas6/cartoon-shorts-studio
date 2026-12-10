@@ -7,12 +7,17 @@ spots near the edges of the picture, where sites put them, so a still background
 the middle is never touched.
 
 Two ways to remove them:
-  blur  - fill each spot in from the pixels around it (ffmpeg "delogo"). Keeps the
-          whole picture; the spot can look slightly soft.
-  zoom  - zoom in just enough that the spots are outside the picture. Perfectly clean,
-          but loses a little of the picture's edges.
+  remove - takes off only the logo's own pixels: its letter strokes plus a 2-pixel
+           edge (where video compression leaves a faint shadow), about 5-7 pixels wide.
+           Those are filled in from the picture right beside them; everything else,
+           even inside the logo's box, stays exactly as it was, so there is no blur.
+  zoom   - zoom in just enough that the spots are outside the picture. Perfectly clean,
+           but loses a little of the picture's edges.
 """
+import re
 import subprocess
+
+import numpy as np
 
 import imageio_ffmpeg
 from PIL import Image, ImageChops, ImageFilter
@@ -128,3 +133,155 @@ def zoom_filter(boxes, width, height):
         if best:
             return None if step == 0 else f"crop={cw}:{ch}:{best[0]}:{best[1]},scale={width}:{height}"
     return None
+
+
+# ---------------------------------------------------------------- removal
+# Works on the video's own format (yuv420p): brightness (Y) for every pixel, colour (U, V)
+# for every 2x2 block, so nothing is converted or softened on the way.
+EDGE_PX = 2        # also take this many pixels around each stroke (compression shadows)
+
+
+def _planes(src, w, h, vf=""):
+    """Yield the clip's frames as (Y, U, V) uint8 arrays, one frame at a time."""
+    cw, ch = (w + 1) // 2, (h + 1) // 2
+    cmd = [FFMPEG, "-v", "error", "-i", src]
+    if vf:
+        cmd += ["-vf", vf]
+    p = subprocess.Popen(cmd + ["-f", "rawvideo", "-pix_fmt", "yuv420p", "-"],
+                         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    ys, cs = w * h, cw * ch
+    try:
+        while True:
+            buf = p.stdout.read(ys + 2 * cs)
+            if len(buf) < ys + 2 * cs:
+                break
+            a = np.frombuffer(buf, np.uint8)
+            yield (a[:ys].reshape(h, w), a[ys:ys + cs].reshape(ch, cw), a[ys + cs:].reshape(ch, cw))
+    finally:
+        p.stdout.close()
+        p.wait()
+
+
+def _grow(mask, r):
+    """Grow a True/False mask by r pixels in every direction."""
+    out = mask.copy()
+    for _ in range(r):
+        m = out.copy()
+        m[1:] |= out[:-1]; m[:-1] |= out[1:]
+        m[:, 1:] |= out[:, :-1]; m[:, :-1] |= out[:, 1:]
+        out = m
+    return out
+
+
+def _even(box, w, h):
+    """Widen a box to even edges so it lines up with the 2x2 colour blocks."""
+    x, y, bw, bh = box
+    x0, y0 = x // 2 * 2, y // 2 * 2
+    x1, y1 = min(w, (x + bw + 1) // 2 * 2), min(h, (y + bh + 1) // 2 * 2)
+    return x0, y0, x1 - x0, y1 - y0
+
+
+def _half(mask):
+    """True for each 2x2 colour block that touches the mask."""
+    h, w = mask.shape
+    m = np.pad(mask, ((0, h % 2), (0, w % 2)))
+    return m.reshape(m.shape[0] // 2, 2, m.shape[1] // 2, 2).any(axis=(1, 3))
+
+
+def measure(src, w, h, duration, boxes):
+    """Find exactly which pixels of each spot belong to the logo.
+    Returns [(box, mask)], mask True where a logo pixel is."""
+    rough = blur_filter(boxes)   # delogo wants the boxes as found (off the frame edge)
+    boxes = [_even(b, w, h) for b in boxes]
+    fps = f"fps={min(8.0, max(1.0, 40 / max(duration, 0.5))):.3f}"
+    seen = [[] for _ in boxes]
+    guess = [[] for _ in boxes]  # the picture without the logo, roughly (blended in)
+    for store, vf in ((seen, fps), (guess, rough + "," + fps)):
+        for Y, U, V in _planes(src, w, h, vf):
+            for k, (x, y, bw, bh) in enumerate(boxes):
+                store[k].append(Y[y:y + bh, x:x + bw].astype(np.float32))
+
+    out = []
+    for k, box in enumerate(boxes):
+        n = min(len(seen[k]), len(guess[k]))
+        if n < 4:
+            continue
+        I, B = np.stack(seen[k][:n]), np.stack(guess[k][:n])
+        # the logo is on or right beside an edge that never moves...
+        grad = np.zeros_like(I)
+        grad[:, :, 1:] = np.abs(np.diff(I, axis=2))
+        grad[:, 1:, :] = np.maximum(grad[:, 1:, :], np.abs(np.diff(I, axis=1)))
+        near = _grow(grad.min(axis=0) >= 14, 2)
+        # ...and, frame after frame, it is brighter (or darker) than the picture around it
+        light = np.median((I - B)[:, near]) >= 0
+        c = 255.0 if light else 0.0
+        room = (c - B) if light else B
+        with np.errstate(invalid="ignore", divide="ignore"):
+            ratio = (I - B) / np.where(room > 30, room, 1) * (1 if light else -1)
+            strength = np.nanmedian(np.where(room > 30, ratio, np.nan), axis=0)
+        strength = np.nan_to_num(strength, nan=1.0)
+        mask = _grow(near & (strength > 0.08), EDGE_PX)
+        if mask.any():
+            out.append((box, mask))
+    return out
+
+
+def _fill(img, known):
+    """Fill unknown pixels from their known neighbours, working inwards a ring at a time."""
+    img, known = img.copy(), known.copy()
+    h, w = known.shape
+    for _ in range(40):
+        if known.all():
+            break
+        v = np.zeros((h + 2, w + 2), np.float32)
+        c = np.zeros((h + 2, w + 2), np.float32)
+        v[1:-1, 1:-1] = img * known
+        c[1:-1, 1:-1] = known
+        tot = np.zeros((h, w), np.float32)
+        cnt = np.zeros((h, w), np.float32)
+        for dy in (0, 1, 2):
+            for dx in (0, 1, 2):
+                if dy != 1 or dx != 1:
+                    tot += v[dy:dy + h, dx:dx + w]
+                    cnt += c[dy:dy + h, dx:dx + w]
+        new = ~known & (cnt > 0)
+        if not new.any():
+            break
+        img[new] = tot[new] / cnt[new]
+        known |= new
+    return img
+
+
+def _fps(src):
+    p = subprocess.run([FFMPEG, "-hide_banner", "-i", src], capture_output=True, text=True,
+                       encoding="utf-8", errors="replace")
+    m = re.search(r"Video:.*?([\d.]+) (?:fps|tbr)", p.stderr)
+    return m.group(1) if m else "30"
+
+
+def remove(src, dst, w, h, logos):
+    """Write a copy of the clip with the logo pixels filled in (sound kept as is)."""
+    plan = [(box, mask, _half(mask)) for box, mask in logos]
+    enc = subprocess.Popen([FFMPEG, "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "yuv420p",
+                            "-s", f"{w}x{h}", "-framerate", _fps(src), "-i", "-", "-i", src,
+                            "-map", "0:v", "-map", "1:a?", "-c:v", "libx264", "-preset", "veryfast",
+                            "-crf", "12", "-pix_fmt", "yuv420p", "-c:a", "copy", "-shortest", dst],
+                           stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        for Y, U, V in _planes(src, w, h):
+            Y, U, V = Y.copy(), U.copy(), V.copy()
+            for (x, y, bw, bh), full, half in plan:
+                hx, hy, hh, hw = x // 2, y // 2, half.shape[0], half.shape[1]
+                for P, m, (px, py, ph, pw) in ((Y, full, (x, y, bh, bw)),
+                                               (U, half, (hx, hy, hh, hw)),
+                                               (V, half, (hx, hy, hh, hw))):
+                    region = P[py:py + ph, px:px + pw].astype(np.float32)
+                    P[py:py + ph, px:px + pw] = _fill(region, ~m) + 0.5
+            enc.stdin.write(Y.tobytes() + U.tobytes() + V.tobytes())
+    finally:
+        enc.stdin.close()
+        err = enc.stderr.read().decode("utf-8", "replace")
+        enc.wait()
+    if enc.returncode != 0:
+        raise RuntimeError("could not save the clip without watermarks:\n" + err[-800:])
+    return dst
