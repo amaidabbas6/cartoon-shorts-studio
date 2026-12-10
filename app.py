@@ -316,7 +316,7 @@ def charpic_file(name):
     return send_from_directory(CHARPICS, name)
 
 
-def run_remake_job(job_id, rid, opts, clips, music):
+def run_remake_job(job_id, rid, opts, clips):
     job = JOBS[job_id]
     log = job_logger(job)
     try:
@@ -329,18 +329,11 @@ def run_remake_job(job_id, rid, opts, clips, music):
             center_y = (lay["top"] + lay["bottom"]) / 2
             if lay.get("caption"):
                 caption_y = (lay["caption"]["top"] + lay["caption"]["bottom"]) / 2
-        sound, volume = opts.get("sound", "none"), float(opts.get("music_volume", 1.0))
-        if sound == "original":
-            music = os.path.join(folder, a.get("files", {}).get("sound", "sound.m4a"))
-            if not os.path.exists(music):
-                raise ValueError("The original video has no sound to reuse.")
-        elif sound != "music":
-            music = None
         job["progress"] = "Composing final video"
         log(f"Composing your remake from {len(clips)} clip(s)")
         name = time.strftime("remake_%Y%m%d_%H%M%S") + ".mp4"
         compose(clips, os.path.join(OUT, name), caption=opts.get("caption", ""), layout=layout,
-                keep_clip_audio=bool(opts.get("keep_audio")), music=music, music_volume=volume,
+                keep_clip_audio=True,   # the finished video has exactly the clips' own sound
                 caption_size=int(opts.get("caption_size") or 52),
                 caption_color=opts.get("caption_color") or "#FFFFFF", log=log, center_y=center_y,
                 caption_center_y=caption_y,
@@ -362,20 +355,17 @@ def remake_compose(rid):
     job_id = uuid.uuid4().hex[:10]
     work = os.path.join(folder, "clips_" + job_id)
     os.makedirs(work, exist_ok=True)
-    clips, music = [], None
+    clips = []
     for key in sorted((k for k in request.files if k.startswith("clip")), key=lambda k: int(k[4:] or 0)):
         f = request.files[key]
         if f and f.filename:
             p = os.path.join(work, key + "_" + secure_filename(f.filename))
             f.save(p)
             clips.append(p)
-    if request.files.get("music") and request.files["music"].filename:
-        music = os.path.join(work, "music_" + secure_filename(request.files["music"].filename))
-        request.files["music"].save(music)
     if not clips:
         return jsonify(error="Add at least one clip you made (from Kling, Hailuo, Veo...)."), 400
     JOBS[job_id] = {"status": "running", "log": [], "progress": "Starting", "clips": [], "result": None}
-    threading.Thread(target=run_remake_job, args=(job_id, rid, opts, clips, music), daemon=True).start()
+    threading.Thread(target=run_remake_job, args=(job_id, rid, opts, clips), daemon=True).start()
     return jsonify(job_id=job_id)
 
 

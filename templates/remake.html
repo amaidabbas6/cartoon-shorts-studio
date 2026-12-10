@@ -207,16 +207,6 @@
         <p class="hint">Write it in your own words rather than copying the original.</p>
       </div>
       <div class="field">
-        <div class="label">Sound</div>
-        <div class="seg" id="soundSeg">
-          <button data-act="sound" data-v="none">No sound</button>
-          <button data-act="sound" data-v="original">Original sound</button>
-          <button data-act="sound" data-v="music">My music</button>
-        </div>
-        <p class="hint" id="soundHint"></p>
-        <div id="musicBox" class="hidden" style="margin-top:10px"><input type="file" id="music" accept="audio/*"></div>
-      </div>
-      <div class="field">
         <div class="label">Watermarks</div>
         <div class="seg" id="wmSeg">
           <button data-act="wm" data-v="remove">Remove</button>
@@ -226,7 +216,6 @@
         <p class="hint" id="wmHint"></p>
       </div>
       <label class="toggle"><input type="checkbox" id="match"><span class="sw"></span><span id="matchLbl">Match the original's length</span></label>
-      <label class="toggle"><input type="checkbox" id="keep"><span class="sw"></span>Keep my clips' own sound too</label>
       <details class="adv">
         <summary><svg class="ic"><use href="#i-chev"/></svg>More options</summary>
         <div class="row">
@@ -241,8 +230,6 @@
               <option value="letterbox">Black bars, centred (all my videos)</option>
               <option value="fill">Fill the whole screen</option>
             </select></div>
-          <div class="field"><label for="volume">Sound volume <span class="rangeval" id="volumeVal"></span></label>
-            <input type="range" id="volume" min="0" max="1" step="0.05"></div>
         </div>
       </details>
       <button class="btn primary big" data-act="make" id="go"><svg class="ic"><use href="#i-film"/></svg>Make my video</button>
@@ -297,8 +284,8 @@ const PLACES = [
 const EMOJIS = ["😂", "❤️", "😤", "🥺", "😍", "😭", "✨", "🙈", "💔", "😅"];
 const STEPS = ["Original", "Characters", "Story", "Make clips", "Finish"];
 const LETTERS = "ABCD", BADGES = ["var(--coral)", "var(--teal)", "var(--sun)", "var(--plum)"];
-const FIELDS = ["setting", "style", "negative", "start", "end", "camera", "maxclip", "parts", "caption", "capsize", "capcolor", "layout", "volume"];
-const FINISH = ["caption", "capsize", "capcolor", "layout", "volume"];
+const FIELDS = ["setting", "style", "negative", "start", "end", "camera", "maxclip", "parts", "caption", "capsize", "capcolor", "layout"];
+const FINISH = ["caption", "capsize", "capcolor", "layout"];
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c]));
@@ -343,7 +330,7 @@ function blankState() {
     setting: p ? p.setting : "", style: p ? p.style : DEFAULT_STYLE, negative: p ? p.negative : DEFAULT_NEG,
     start: "", end: "", camera: "", maxclip: savedMaxClip(), parts: "auto", caption: "",
     beats: A.beats.map(b => ({start: b.start, end: b.end, text: ""})),
-    capsize: String(captionSizeHint()), capcolor: "#ffffff", layout: savedLayout(), sound: "none", volume: "1", match: true, keep: false, wm: "remove",
+    capsize: String(captionSizeHint()), capcolor: "#ffffff", layout: savedLayout(), match: true, wm: "remove",
   };
 }
 function normalise() {
@@ -385,7 +372,7 @@ function go(step) {
   $("s1done").classList.toggle("hidden", !A);
   if (A && step === 3) renderBeats();
   if (A && step === 4) renderTasks();
-  if (A && step === 5) { renderSlots(); renderSound(); renderWm(); }
+  if (A && step === 5) { renderSlots(); renderWm(); }
   renderStepper(); renderNav(); renderPreview();
   window.scrollTo({top: 0, behavior: "smooth"});
 }
@@ -528,10 +515,10 @@ function seek(t) {
 // ------------------------------------------------------------------ step 2
 function renderForm() {
   FIELDS.forEach(k => { $(k).value = S[k] ?? ""; });
-  $("match").checked = !!S.match; $("keep").checked = !!S.keep;
-  $("capsizeVal").textContent = S.capsize; $("volumeVal").textContent = Math.round(S.volume * 100) + "%";
+  $("match").checked = !!S.match;
+  $("capsizeVal").textContent = S.capsize;
   $("same").checked = !!S.same; renderSame();
-  renderChars(); renderCharpic(); renderSets(); renderChips(); renderStyleSeg(); renderBeats(); renderSound();
+  renderChars(); renderCharpic(); renderSets(); renderChips(); renderStyleSeg(); renderBeats();
 }
 function renderChars() {
   $("chars").innerHTML = S.chars.map((c, i) => `
@@ -943,18 +930,6 @@ function renderWm() {
     off: "Keeps your clips exactly as they are.",
   }[S.wm];
 }
-function renderSound() {
-  $("soundSeg").querySelectorAll("button").forEach(b => {
-    b.classList.toggle("on", b.dataset.v === S.sound);
-    b.disabled = b.dataset.v === "original" && !A.has_audio;
-  });
-  $("musicBox").classList.toggle("hidden", S.sound !== "music");
-  $("soundHint").textContent = {
-    none: "A silent video. Add a trending sound inside TikTok or Instagram when you post: it usually reaches more people.",
-    original: "Uses the original video's sound. Apps may mute it if the sound belongs to someone else.",
-    music: "Choose a music file from your computer.",
-  }[S.sound];
-}
 function clearResult() {
   if (!RESULT) return;
   RESULT = null; $("doneBox").classList.add("hidden");
@@ -962,12 +937,10 @@ function clearResult() {
 async function makeVideo() {
   const files = CLIPS.filter(Boolean);
   if (!files.length) return toast("Add the clip you made first");
-  if (S.sound === "music" && !$("music").files[0]) return toast("Choose a music file, or pick another sound option");
   const fd = new FormData();
   files.forEach((f, j) => fd.append("clip" + j, f));
-  if (S.sound === "music") fd.append("music", $("music").files[0]);
   fd.append("options", JSON.stringify({caption: S.caption, caption_size: S.capsize, caption_color: S.capcolor, layout: S.layout,
-    sound: S.sound, music_volume: S.volume, match_length: S.match, keep_audio: S.keep, watermark: S.wm}));
+    match_length: S.match, watermark: S.wm}));
   $("go").disabled = true; $("rerr").classList.add("hidden"); $("doneBox").classList.add("hidden");
   $("renderBox").classList.remove("hidden"); $("rlog").textContent = ""; setBar("rbar", 6); $("rmsg").textContent = "Sending your clips…";
   let r;
@@ -975,7 +948,7 @@ async function makeVideo() {
   catch { r = {error: "Couldn't reach the app. Is its black window still open?"}; }
   if (r.error) return renderFailed(r.error);
   const stages = [["watermark", 15, "Removing watermarks"], ["preparing", 25, "Preparing your clips"], ["joining", 50, "Joining the clips"],
-                  ["matching", 62, "Matching the original's length"], ["adding caption", 80, "Adding the caption and sound"]];
+                  ["matching", 62, "Matching the original's length"], ["adding caption", 80, "Adding the caption"]];
   for (;;) {
     await sleep(1000);
     let j;
@@ -1059,7 +1032,6 @@ FIELDS.forEach(k => $(k).addEventListener("input", () => {
   if (!S) return;
   S[k] = $(k).value;
   if (k === "capsize") $("capsizeVal").textContent = S.capsize;
-  if (k === "volume") $("volumeVal").textContent = Math.round(S.volume * 100) + "%";
   if (k === "style") renderStyleSeg();
   if (k === "setting") renderChips();
   if (k === "maxclip") localStorage.setItem("maxClip", S.maxclip);
@@ -1068,7 +1040,7 @@ FIELDS.forEach(k => $(k).addEventListener("input", () => {
   if (FINISH.includes(k)) { clearResult(); renderPreview(); }
   save();
 }));
-["match", "keep"].forEach(k => $(k).addEventListener("change", () => { S[k] = $(k).checked; clearResult(); save(); }));
+["match"].forEach(k => $(k).addEventListener("change", () => { S[k] = $(k).checked; clearResult(); save(); }));
 $("aiAnswer").addEventListener("paste", () => setTimeout(fillFromAnswer, 0));
 $("aiAnswer").addEventListener("change", fillFromAnswer);
 $("videoFile").addEventListener("change", e => pickFile(e.target.files[0]));
@@ -1144,7 +1116,6 @@ document.addEventListener("click", e => {
       ta.dispatchEvent(new Event("input")); ta.focus();
       break;
     }
-    case "sound": if (!b.disabled) { S.sound = b.dataset.v; renderSound(); clearResult(); save(); } break;
     case "wm": S.wm = b.dataset.v; renderWm(); clearResult(); save(); break;
     case "make": makeVideo(); break;
     case "reveal": fetch("/api/reveal", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({path: RESULT})}); break;
