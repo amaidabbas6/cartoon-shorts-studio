@@ -207,6 +207,15 @@
         <p class="hint" id="soundHint"></p>
         <div id="musicBox" class="hidden" style="margin-top:10px"><input type="file" id="music" accept="audio/*"></div>
       </div>
+      <div class="field">
+        <div class="label">Watermarks</div>
+        <div class="seg" id="wmSeg">
+          <button data-act="wm" data-v="blur">Remove</button>
+          <button data-act="wm" data-v="zoom">Zoom past them</button>
+          <button data-act="wm" data-v="off">Leave them</button>
+        </div>
+        <p class="hint" id="wmHint"></p>
+      </div>
       <label class="toggle"><input type="checkbox" id="match"><span class="sw"></span><span id="matchLbl">Match the original's length</span></label>
       <label class="toggle"><input type="checkbox" id="keep"><span class="sw"></span>Keep my clips' own sound too</label>
       <details class="adv">
@@ -318,13 +327,14 @@ function blankState() {
     setting: p ? p.setting : "", style: p ? p.style : DEFAULT_STYLE, negative: p ? p.negative : DEFAULT_NEG,
     start: "", end: "", camera: "", maxclip: savedMaxClip(), parts: "auto", caption: "",
     beats: A.beats.map(b => ({start: b.start, end: b.end, text: ""})),
-    capsize: String(captionSizeHint()), capcolor: "#ffffff", layout: "same", sound: "none", volume: "1", match: true, keep: false,
+    capsize: String(captionSizeHint()), capcolor: "#ffffff", layout: "same", sound: "none", volume: "1", match: true, keep: false, wm: "blur",
   };
 }
 function normalise() {
   S.chars = (S.chars && S.chars.length ? S.chars : [{}]).map(c => ({name: c.name || "", role: c.role || "", look: c.look || ""}));
   S.beats = (S.beats || []).map(b => ({start: +b.start || 0, end: +b.end || 0, text: b.text || ""}));
   S.done = S.done || {};
+  if (!["blur", "zoom", "off"].includes(S.wm)) S.wm = "blur";
   if (!MAX_CLIPS.includes(String(S.maxclip))) S.maxclip = savedMaxClip();
   S.maxclip = String(S.maxclip);
   if (!/^#[0-9a-f]{6}$/i.test(S.capcolor || "")) S.capcolor = "#ffffff";
@@ -356,7 +366,7 @@ function go(step) {
   $("s1done").classList.toggle("hidden", !A);
   if (A && step === 3) renderBeats();
   if (A && step === 4) renderTasks();
-  if (A && step === 5) { renderSlots(); renderSound(); }
+  if (A && step === 5) { renderSlots(); renderSound(); renderWm(); }
   renderStepper(); renderNav(); renderPreview();
   window.scrollTo({top: 0, behavior: "smooth"});
 }
@@ -799,6 +809,14 @@ function removeClip(i) {
   while (CLIPS.length && !CLIPS[CLIPS.length - 1]) { CLIPS.pop(); INFO.pop(); }
   clearResult(); renderSlots(); renderPreview();
 }
+function renderWm() {
+  $("wmSeg").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.v === S.wm));
+  $("wmHint").textContent = {
+    blur: "The app finds the logos video sites add (like Kling's) and paints them out from the picture around them.",
+    zoom: "Zooms in a little, just enough that the logos are outside the picture. Cleanest, but trims the edges.",
+    off: "Keeps your clips exactly as they are.",
+  }[S.wm];
+}
 function renderSound() {
   $("soundSeg").querySelectorAll("button").forEach(b => {
     b.classList.toggle("on", b.dataset.v === S.sound);
@@ -823,14 +841,14 @@ async function makeVideo() {
   files.forEach((f, j) => fd.append("clip" + j, f));
   if (S.sound === "music") fd.append("music", $("music").files[0]);
   fd.append("options", JSON.stringify({caption: S.caption, caption_size: S.capsize, caption_color: S.capcolor, layout: S.layout,
-    sound: S.sound, music_volume: S.volume, match_length: S.match, keep_audio: S.keep}));
+    sound: S.sound, music_volume: S.volume, match_length: S.match, keep_audio: S.keep, watermark: S.wm}));
   $("go").disabled = true; $("rerr").classList.add("hidden"); $("doneBox").classList.add("hidden");
   $("renderBox").classList.remove("hidden"); $("rlog").textContent = ""; setBar("rbar", 6); $("rmsg").textContent = "Sending your clips…";
   let r;
   try { r = await fetch(`/api/remake/${A.id}/compose`, {method: "POST", body: fd}).then(r => r.json()); }
   catch { r = {error: "Couldn't reach the app. Is its black window still open?"}; }
   if (r.error) return renderFailed(r.error);
-  const stages = [["preparing", 25, "Preparing your clips"], ["joining", 50, "Joining the clips"],
+  const stages = [["watermark", 15, "Removing watermarks"], ["preparing", 25, "Preparing your clips"], ["joining", 50, "Joining the clips"],
                   ["matching", 62, "Matching the original's length"], ["adding caption", 80, "Adding the caption and sound"]];
   for (;;) {
     await sleep(1000);
@@ -996,6 +1014,7 @@ document.addEventListener("click", e => {
       break;
     }
     case "sound": if (!b.disabled) { S.sound = b.dataset.v; renderSound(); clearResult(); save(); } break;
+    case "wm": S.wm = b.dataset.v; renderWm(); clearResult(); save(); break;
     case "make": makeVideo(); break;
     case "reveal": fetch("/api/reveal", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify({path: RESULT})}); break;
   }

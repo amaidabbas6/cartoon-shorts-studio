@@ -43,6 +43,8 @@ Open the **🔁 Remake a video** tab at the top of the app.
 5. **Finish:** upload your clip(s) and click **Make my video**. The app puts them in the same
    layout as the original (same picture position, caption size and place), can stretch them
    to the original's exact length, and adds your caption and sound.
+   It also finds and removes the logos video sites add (like Kling's "AI" and "KlingAI 4.0"):
+   **Remove** paints them out, **Zoom past them** zooms in just enough to hide them.
 
 Your analyses are saved in the `remakes` folder, so you can come back later.
 Tip: rewrite the caption in your own words, and add the trending sound inside

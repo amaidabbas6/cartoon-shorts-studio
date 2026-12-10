@@ -10,6 +10,8 @@ import tempfile
 import imageio_ffmpeg
 from PIL import Image, ImageDraw, ImageFont
 
+import watermark
+
 FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
 W, H, FPS = 1080, 1920, 30
 FONT_DIR = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
@@ -130,14 +132,35 @@ def render_caption(text, video_top, path, size=58, color="#FFFFFF", shadow=True,
 
 
 # ---------------------------------------------------------------- video
-def _normalise(src, dst, layout, video_h, keep_audio, log, video_top=None):
+def _clean(src, w, h, dur, how, log):
+    """ffmpeg filters that remove the clip's watermarks ("" when there are none)."""
+    if how not in ("blur", "zoom"):
+        return ""
+    boxes = watermark.detect(src, w, h, dur)
+    name = os.path.basename(src)
+    if not boxes:
+        log(f"  no watermark found on {name}")
+        return ""
+    spots = f"{len(boxes)} watermark{'s' if len(boxes) > 1 else ''}"
+    if how == "zoom":
+        z = watermark.zoom_filter(boxes, w, h)
+        if z:
+            log(f"  zooming past {spots} on {name}")
+            return z + ","
+        log(f"  {spots} on {name} are too far in to zoom past, so blurring them instead")
+    log(f"  removing {spots} from {name}")
+    return watermark.blur_filter(boxes) + ","
+
+
+def _normalise(src, dst, layout, video_h, keep_audio, log, video_top=None, clean="off"):
     """Scale one clip onto the 1080x1920 canvas with a uniform audio track."""
     w, h, dur, has_audio = probe(src)
+    vf = _clean(src, w, h, dur, clean, log)
     if layout == "fill":  # crop to fill the whole vertical frame
-        vf = f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
+        vf += f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
     else:  # letterbox, like the reference video
         y = "(oh-ih)/2" if video_top is None else f"{video_top}+({video_h}-ih)/2"
-        vf = f"scale={W}:{video_h}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:{y}:black"
+        vf += f"scale={W}:{video_h}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:{y}:black"
     vf += f",setsar=1,fps={FPS},format=yuv420p"
     cmd = [FFMPEG, "-y", "-i", src]
     if keep_audio and has_audio:
@@ -153,10 +176,11 @@ def _normalise(src, dst, layout, video_h, keep_audio, log, video_top=None):
 
 def compose(clips, output, caption="", layout="letterbox", keep_clip_audio=True,
             music=None, music_volume=0.6, caption_size=58, caption_color="#FFFFFF",
-            log=print, center_y=None, target_duration=None, caption_center_y=None):
+            log=print, center_y=None, target_duration=None, caption_center_y=None, clean="off"):
     """center_y: where the clip's middle sits, as a share of the height (letterbox only;
     None = centred). caption_center_y: same for the caption (None = just above the clip).
-    target_duration: speed the video up/down to this length (seconds)."""
+    target_duration: speed the video up/down to this length (seconds).
+    clean: remove the clips' watermarks: "blur", "zoom" or "off" (see watermark.py)."""
     if not clips:
         raise ValueError("No clips to compose")
     w, h, _, _ = probe(clips[0])
@@ -172,7 +196,7 @@ def compose(clips, output, caption="", layout="letterbox", keep_clip_audio=True,
         for i, c in enumerate(clips):
             p = os.path.join(tmp, f"part{i}.mp4")
             _normalise(c, p, layout, video_h, keep_clip_audio, log,
-                       video_top if layout == "letterbox" else None)
+                       video_top if layout == "letterbox" else None, clean)
             parts.append(p)
         lst = os.path.join(tmp, "list.txt")
         with open(lst, "w", encoding="utf-8") as f:
