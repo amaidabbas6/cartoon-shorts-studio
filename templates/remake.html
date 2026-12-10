@@ -97,7 +97,9 @@
       <input type="file" id="charpicFile" accept="image/*" class="hidden">
       <div class="chargrid" id="chars"></div>
       <button class="btn small" data-act="addChar" id="addChar"><svg class="ic"><use href="#i-plus"/></svg>Add character</button>
-      <div class="field" style="margin-top:26px">
+      <label class="toggle" style="margin-top:26px"><input type="checkbox" id="same"><span class="sw"></span>Same scene as the original</label>
+      <p class="hint" id="sameHint" style="margin:-4px 0 18px"></p>
+      <div class="field" id="settingBox">
         <label for="setting">Where does it happen?</label>
         <input type="text" id="setting" placeholder="e.g. a cozy bedroom with fairy lights, warm evening light">
         <div class="chips" id="settingChips"></div>
@@ -127,11 +129,11 @@
         </div></div>
         <div class="hstep"><span class="num">2</span><div>
           <b>Ask Gemini</b>
-          <p>Open Gemini, attach the original video, paste the instructions and send. In ChatGPT, attach the frame sheet instead.</p>
+          <p>Open Gemini, attach the original video, paste the instructions and send. In ChatGPT, attach the frame sheet instead: it has one picture for every second.</p>
           <div class="acts">
             <a class="btn small" href="https://gemini.google.com" target="_blank" rel="noopener">Open Gemini<svg class="ic"><use href="#i-external"/></svg></a>
             <a class="btn small ghost" href="https://chatgpt.com" target="_blank" rel="noopener">ChatGPT<svg class="ic"><use href="#i-external"/></svg></a>
-            <a class="btn small ghost" id="sheetLink" download>Frame sheet<svg class="ic"><use href="#i-download"/></svg></a>
+            <a class="btn small ghost" id="sheetLink" download>Frame sheet (1 per second)<svg class="ic"><use href="#i-download"/></svg></a>
           </div>
         </div></div>
         <div class="hstep"><span class="num">3</span><div>
@@ -155,6 +157,11 @@
       <p class="hint" style="margin:-2px 0 10px">Each beat is a few seconds of the original. Click a picture to see that moment.</p>
       <div class="beats" id="beats"></div>
       <button class="btn small" data-act="addBeat"><svg class="ic"><use href="#i-plus"/></svg>Add beat</button>
+      <div id="posesBox">
+        <h2 class="h2">Where everyone is at each clip cut</h2>
+        <p class="hint" style="margin:-6px 0 12px">Your video is made in several clips. A picture at every cut makes each clip start and end in exactly the right position.</p>
+        <div id="poses"></div>
+      </div>
     </div>
 
     <!-- 4. Make clips ------------------------------------------------------ -->
@@ -332,7 +339,7 @@ function blankState() {
   return {
     step: 1, done: {},
     chars: p ? clone(p.chars) : [{name: "", role: "", look: ""}, {name: "", role: "", look: ""}],
-    picture: p ? (p.picture || "") : "",
+    picture: p ? (p.picture || "") : "", same: true, poses: {},
     setting: p ? p.setting : "", style: p ? p.style : DEFAULT_STYLE, negative: p ? p.negative : DEFAULT_NEG,
     start: "", end: "", camera: "", maxclip: savedMaxClip(), parts: "auto", caption: "",
     beats: A.beats.map(b => ({start: b.start, end: b.end, text: ""})),
@@ -344,6 +351,8 @@ function normalise() {
   S.beats = (S.beats || []).map(b => ({start: +b.start || 0, end: +b.end || 0, text: b.text || ""}));
   S.done = S.done || {};
   S.picture = S.picture || "";
+  if (typeof S.same !== "boolean") S.same = true;
+  S.poses = S.poses && typeof S.poses === "object" ? S.poses : {};
   if (!["remove", "zoom", "off"].includes(S.wm)) S.wm = "remove";
   if (!MAX_CLIPS.includes(String(S.maxclip))) S.maxclip = savedMaxClip();
   S.maxclip = String(S.maxclip);
@@ -503,7 +512,7 @@ function renderOriginal() {
     `<a class="btn small" href="${base + A.files[k]}" download="${esc(stem)}_${fn}">${icon(ic)}${label}</a>`).join("");
   $("strip").innerHTML = A.keyframes.map(k =>
     `<button data-act="seek" data-t="${k.t}"><img src="${base + k.file}" alt="Frame at ${fmt(k.t)} seconds" loading="lazy">${fmt(k.t)} s</button>`).join("");
-  $("sheetLink").href = base + A.files.sheet;
+  $("sheetLink").href = `/api/remake/${A.id}/seconds.jpg`;
   $("sheetLink").download = stem + "_frame_sheet.jpg";
   $("matchLbl").textContent = `Match the original's length (${fmt(A.duration)} s)`;
   ORIG.src = base + A.original;
@@ -521,6 +530,7 @@ function renderForm() {
   FIELDS.forEach(k => { $(k).value = S[k] ?? ""; });
   $("match").checked = !!S.match; $("keep").checked = !!S.keep;
   $("capsizeVal").textContent = S.capsize; $("volumeVal").textContent = Math.round(S.volume * 100) + "%";
+  $("same").checked = !!S.same; renderSame();
   renderChars(); renderCharpic(); renderSets(); renderChips(); renderStyleSeg(); renderBeats(); renderSound();
 }
 function renderChars() {
@@ -573,6 +583,17 @@ function renderSets() {
                   : `<span class="hint" style="margin:0">None yet. Save these when you're happy with them.</span>`) +
     `<button class="btn small" data-act="saveSet">${icon("plus")}Save these</button>`;
 }
+function renderSame() {
+  $("settingBox").classList.toggle("hidden", !!S.same);
+  $("sameHint").textContent = S.same
+    ? "Your characters act out the original in the very same place: same room, furniture, colours, lighting and camera. Switch off to choose a new place."
+    : "Your characters act out the same story in a new place.";
+}
+// The setting line used in prompts
+function placeLine() {
+  return S.same ? "Setting: exactly the same place as in the reference picture: the same room, furniture, colours, lighting and time of day."
+                : (S.setting.trim() && sentence("Setting: " + S.setting));
+}
 function renderChips() {
   $("settingChips").innerHTML = PLACES.map(([label, v], i) =>
     `<button class="chip${S.setting === v ? " on" : ""}" data-act="place" data-i="${i}">${label}</button>`).join("");
@@ -599,6 +620,7 @@ function nearestFrame(t) {
   return A.keyframes.reduce((a, b) => Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a, A.keyframes[0]);
 }
 function renderBeats() {
+  renderPoses();
   const base = `/remakes/${A.id}/`;
   $("startImg").src = base + A.files.start;
   $("endImg").src = base + A.files.end;
@@ -622,6 +644,29 @@ function renderBeats() {
     if (el.type === "number") el.addEventListener("change", renderBeats);
   });
 }
+// Times where one clip ends and the next begins
+function cutTimes() { return planParts().slice(1).map(p => p.start); }
+function atFrame(t) { return `/api/remake/${A.id}/at/${fmt(t)}.jpg`; }
+// What the story says about the moment at t (a cut), if anything close to it
+function poseAt(t) {
+  const keys = Object.keys(S.poses).filter(k => S.poses[k].trim() && Math.abs(+k - t) <= 1.0);
+  if (!keys.length) return "";
+  return S.poses[keys.reduce((a, b) => Math.abs(+b - t) < Math.abs(+a - t) ? b : a)].trim();
+}
+function renderPoses() {
+  const cuts = cutTimes();
+  $("posesBox").classList.toggle("hidden", !cuts.length);
+  $("poses").innerHTML = cuts.map(t => {
+    const k = fmt(t);
+    if (S.poses[k] === undefined) S.poses[k] = poseAt(t);
+    return `<div class="frame"><img src="${atFrame(t)}" alt="The original at ${k} s" loading="lazy"><div>
+      <label for="pose${k}">At ${k} s</label>
+      <textarea id="pose${k}" rows="3" data-pose="${k}" placeholder="Where is everyone and how do they lie, sit or face at this moment?">${esc(S.poses[k])}</textarea></div></div>`;
+  }).join("");
+  $("poses").querySelectorAll("[data-pose]").forEach(el => el.addEventListener("input", () => {
+    S.poses[el.dataset.pose] = el.value; save();
+  }));
+}
 function helperPrompt() {
   const L = A.layout;
   const shots = A.shots.length === 1 ? "One continuous shot (no cuts)"
@@ -633,7 +678,11 @@ function helperPrompt() {
   const chars = S.chars.filter(c => c.name.trim() || c.look.trim()).map((c, i) =>
     `- ${LETTERS[i]}: ${c.name.trim() || "(no name)"}${c.role.trim() ? ` (replaces ${c.role.trim()})` : ""}: ${c.look.trim() || "(look not given)"}`)
     .join("\n") || "- (I haven't described them yet: suggest cute new characters that fit the same roles)";
-  return `I'm remaking a short video with NEW characters. I attached the original video (or a sheet of numbered frames with timestamps).
+  const place = S.same
+    ? "Setting: EXACTLY the same place as the original: the same room, furniture, bedding, colours, lighting and time of day. Describe it as it is."
+    : `New setting: ${S.setting.trim() || "(similar kind of place, but change it a little)"}`;
+  const cuts = cutTimes();
+  return `I'm remaking a short video with NEW characters. I attached the original video (or a sheet with one frame for every second, each labelled with its time).
 
 Facts about the original, measured by software:
 - Length: ${fmt(A.duration)} s
@@ -643,17 +692,19 @@ Facts about the original, measured by software:
 
 Replace the original characters with these new ones (same roles, same actions):
 ${chars}
-New setting: ${S.setting.trim() || "(similar kind of place, but change it a little)"}
+${place}
 Style: ${S.style.trim()}
 
-Keep the same story, actions, emotions, timing and camera, but describe ONLY the new characters and the new setting, never the original ones.
-In every BEAT, call the characters by their names (not just "he" or "she"), because each line may be used on its own.
+Watch the original closely, second by second, and keep EVERYTHING the same: the story, every action, emotions, timing and camera. Only the characters change.
+Describe the characters' BODIES, not only their faces: whether each one is lying, sitting or standing, which way they face, where exactly they are, and every movement (turning over, rolling, crawling, reaching, hugging, moving a blanket or object...). Say who does what: never "they both" when only one of them moves.
+Include everything up to the very last second.
+Describe ONLY the new characters${S.same ? "" : " and the new setting"}, never the original ones. In every line, call the characters by their names (not just "he" or "she"), because each line may be used on its own.
 Reply ONLY in this exact format, with nothing before or after it:
 
-START FRAME: <the first frame with the new characters: positions, poses, expressions, camera angle>
-END FRAME: <the last frame, the same way>
+START FRAME: <the first frame with the new characters: where each one is, body position, which way they face, expression, camera angle>
+${cuts.map(t => `FRAME ${fmt(t)}s: <the frame at exactly ${fmt(t)} s, the same way>`).join("\n")}${cuts.length ? "\n" : ""}END FRAME: <the last frame, the same way>
 CAMERA: <camera movement, e.g. static, slow push-in>
-${S.beats.map(b => `BEAT ${fmt(b.start)}-${fmt(b.end)}: <what happens, using the new characters' names>`).join("\n")}
+${S.beats.map(b => `BEAT ${fmt(b.start)}-${fmt(b.end)}: <exactly what happens: who moves, how and where, using the new characters' names>`).join("\n")}
 CAPTION: <a new caption with the same meaning as the original's but different words, plus 1-2 emojis>`;
 }
 function fillFromAnswer() {
@@ -667,6 +718,8 @@ function fillFromAnswer() {
   const beats = [], re = /^[\s>#*-]*beat\s*\(?\s*([\d.]+)\s*s?\s*(?:-|–|—|to)\s*([\d.]+)\s*s?\s*\)?\s*[:：]\s*(.+)$/gim;
   let m;
   while ((m = re.exec(txt))) beats.push({start: +m[1], end: +m[2], text: m[3].trim()});
+  const poses = {}, pre = /^[\s>#*-]*frame\s*(?:at\s*)?([\d.]+)\s*s?\s*[:：]\s*(.+)$/gim;
+  while ((m = pre.exec(txt))) poses[fmt(+m[1])] = m[2].trim();
   const found = [];
   const set = (k, v, label) => { if (v) { S[k] = v; $(k).value = v; found.push(label); } };
   set("start", get("start frame"), "first frame");
@@ -674,6 +727,10 @@ function fillFromAnswer() {
   set("camera", get("camera"), "camera");
   set("caption", get("caption"), "caption");
   if (beats.length) { S.beats = beats; found.push(`${beats.length} beats`); renderBeats(); }
+  if (Object.keys(poses).length) {
+    S.poses = poses; found.push(`${Object.keys(poses).length} cut position${Object.keys(poses).length > 1 ? "s" : ""}`);
+    renderPoses();
+  }
   msg.classList.remove("hidden");
   if (!found.length) {
     msg.className = "bad-msg";
@@ -721,24 +778,45 @@ function planParts() {
     beats: beats.filter(b => { const mid = (b.start + b.end) / 2; return mid >= s && mid < edges[i + 1]; }),
   }));
 }
-function picPrompt(which) {
-  const desc = (which === "start" ? S.start : S.end).trim();
-  const looks = which === "start" && S.picture
-    ? ["I attached two pictures.",
-       "The FIRST picture shows my characters. Draw them exactly as they look there: the same kind of animal, body shape, face, ears, eyes, fur colour, and the same clothes and accessories. Do not change, add or remove anything about them.",
-       "The SECOND picture is ONLY a reference for the composition, camera angle, framing and the characters' poses. Do not copy its characters, colours or style."]
-    : ["Use the attached image ONLY as a reference for the composition, camera angle, framing and the characters' poses. Do not copy its characters, colours or style."];
+// The pictures to make: the first frame, one at every clip cut, and the last frame.
+// Picture n is the start of clip n and the end of clip n-1.
+function picturePoints() {
+  const base = `/remakes/${A.id}/`;
   return [
-    ...looks,
+    {key: "f_start", t: 0, ref: base + A.files.start, file: "start_frame.jpg", desc: S.start.trim(), what: "the first frame"},
+    ...cutTimes().map(t => ({key: "f_" + fmt(t), t, ref: atFrame(t), file: `frame_${fmt(t)}s.jpg`, desc: poseAt(t), what: `the frame at ${fmt(t)} s`})),
+    {key: "f_end", t: A.duration, ref: base + A.files.end, file: "end_frame.jpg", desc: S.end.trim(), what: "the last frame"},
+  ];
+}
+// What to attach for picture j (0 = picture 1), in order
+function picAttach(j) {
+  const out = [];
+  if (S.picture) out.push("chars");
+  if (j > 0) out.push("pic1");
+  out.push("ref");
+  return out;
+}
+function picPrompt(pt, j) {
+  const att = picAttach(j), nth = ["FIRST", "SECOND", "THIRD"];
+  const lines = [att.length > 1 ? `I attached ${att.length} pictures.` : ""];
+  att.forEach((a, i) => {
+    const which = att.length > 1 ? `The ${nth[i]} picture` : "The attached picture";
+    if (a === "chars") lines.push(`${which} shows my characters. Draw them exactly as they look there: the same kind of animal, body shape, face, ears, eyes, fur colour, and the same clothes and accessories. Do not change, add or remove anything about them.`);
+    if (a === "pic1") lines.push(`${which} is the first picture of this same video. Keep the characters${S.same ? "" : ", the place"} and the colours and lighting exactly as they are there.`);
+    if (a === "ref") lines.push(S.same
+      ? `${which} is ${pt.what} of the original video. Recreate it exactly: the same place, furniture, colours, lighting, camera angle and framing, and the characters' exact body positions and poses (lying, sitting or standing, which way they face, where they are). Replace ONLY the characters with mine.`
+      : `${which} is ${pt.what} of the original video. Use it ONLY as a reference for the composition, camera angle, framing and the characters' body positions and poses. Do not copy its characters, colours or style.`);
+  });
+  return [
+    ...lines,
     "Create a new image: " + sentence(S.style),
     charsText(),
-    S.setting.trim() && sentence("Setting: " + S.setting),
-    desc ? sentence(desc) : "Same poses, expressions and positions as in the reference image, but with these new characters.",
-    which === "end" ? "Keep the characters exactly as they look in the other attached picture (picture 1)." : "",
+    placeLine(),
+    pt.desc ? sentence(pt.desc) : "Same poses, body positions and expressions as in the original's frame, but with my characters.",
     `Aspect ratio ${clipShape()}. No text, no watermark.`,
   ].filter(Boolean).join("\n");
 }
-function clipPrompt(part) {
+function clipPrompt(part, from, to) {
   const words = ["First", "Then", "After that", "Next"];
   const texts = part.beats.map(b => b.text.trim()).filter(Boolean);
   let action;
@@ -746,9 +824,13 @@ function clipPrompt(part) {
   else if (texts.length === 1) action = sentence(cap1(texts[0]));
   else action = texts.map((t, j) => j === texts.length - 1 ? `Finally, ${sentence(low1(t))}`
     : `${words[Math.min(j, words.length - 1)]}, ${sentence(low1(t))}`).join(" ");
-  return [sentence(S.style), charsText(), S.setting.trim() && sentence("Setting: " + S.setting),
-          S.camera.trim() && sentence("Camera: " + S.camera), action,
-          "Smooth, gentle, natural motion. The characters keep exactly the same look the whole time."]
+  return [sentence(S.style), charsText(), placeLine(),
+          S.camera.trim() && sentence("Camera: " + S.camera),
+          from && sentence("At the start: " + from),
+          action,
+          to && sentence("By the end: " + to),
+          "Show every body movement clearly (not only facial expressions), at a natural pace.",
+          "The characters keep exactly the same look the whole time."]
     .filter(Boolean).join("\n");
 }
 // Seconds to set on the video site: the part's length rounded up (a little too long is
@@ -761,29 +843,29 @@ function clipSeconds(p) {
   return Math.max(3, Math.ceil(len - 0.05));
 }
 function buildTasks() {
-  const base = `/remakes/${A.id}/`, shape = clipShape(), parts = planParts(), n = parts.length;
+  const shape = clipShape(), parts = planParts(), n = parts.length, pts = picturePoints();
   const pics = ["ChatGPT", "https://chatgpt.com"], gem = ["Gemini", "https://gemini.google.com"];
-  const tasks = [
-    {key: "pic1", title: "Picture 1: the first frame", where: "ChatGPT or Gemini", ref: base + A.files.start, refLabel: "Match this pose",
-     steps: [S.picture
-               ? `Attach 2 pictures, in this order: your characters <a href="/characters/${esc(S.picture)}" download="my_characters.png">my_characters.png</a>, then <a href="${base + A.files.start}" download="start_frame.jpg">start_frame.jpg</a>`
-               : `Attach the reference picture: <a href="${base + A.files.start}" download="start_frame.jpg">start_frame.jpg</a>. <b>Tip:</b> add a picture of your characters in step 2 so they look the same as in your other videos`,
-             "Paste the prompt and send", "Make 2–3 and save the best as <b>picture1.png</b>"],
-     tags: [], prompt: picPrompt("start"), links: [pics, gem]},
-    {key: "pic2", title: "Picture 2: the last frame", where: "ChatGPT or Gemini", ref: base + A.files.end, refLabel: "Match this pose",
-     steps: [`Attach <a href="${base + A.files.end}" download="end_frame.jpg">end_frame.jpg</a> and your picture1.png`,
-             "Paste the prompt and send", "Save the best as <b>picture2.png</b>"],
-     tags: [], prompt: picPrompt("end"), links: [pics, gem]},
-  ];
+  const tasks = pts.map((pt, j) => {
+    const att = picAttach(j).map(a => a === "chars"
+        ? `your characters <a href="/characters/${esc(S.picture)}" download="my_characters.png">my_characters.png</a>`
+        : a === "pic1" ? "your <b>picture1.png</b>"
+        : `<a href="${pt.ref}" download="${pt.file}">${pt.file}</a>`);
+    const first = att.length > 1 ? `Attach ${att.length} pictures, in this order: ${att.join(", then ")}` : `Attach the reference picture: ${att[0]}`;
+    const tip = j === 0 && !S.picture ? ". <b>Tip:</b> add a picture of your characters in step 2 so they look the same as in your other videos" : "";
+    const title = j === 0 ? "Picture 1: the first frame" : j === pts.length - 1 ? `Picture ${j + 1}: the last frame` : `Picture ${j + 1}: the moment at ${fmt(pt.t)} s`;
+    return {key: pt.key, title, where: "ChatGPT or Gemini", ref: pt.ref, refLabel: "Match this moment",
+      steps: [first + tip, "Paste the prompt and send", `Make 2–3 and save the best as <b>picture${j + 1}.png</b>`],
+      tags: [], prompt: picPrompt(pt, j), links: [pics, gem]};
+  });
   parts.forEach((p, i) => {
-    const sec = clipSeconds(p), last = i === n - 1;
-    const frames = i === 0 ? `Start frame: <b>picture 1</b>${last ? ", end frame: <b>picture 2</b>" : ""}`
-      : `Start frame: <b>the last frame of clip ${i}</b> (pause at its very end and take a screenshot, or use Kling's Extend)${last ? ", end frame: <b>picture 2</b>" : ""}`;
+    const sec = clipSeconds(p);
     tasks.push({key: `clip${i + 1}of${n}`, title: n === 1 ? "The video clip" : `Video clip ${i + 1} of ${n}`, where: "Kling, Hailuo or Veo",
-      ref: base + nearestFrame((p.start + p.end) / 2).file, refLabel: `${fmt(p.start)}–${fmt(p.end)} s of the original`,
-      steps: ["Choose <b>Image to Video</b>", frames, "Paste the prompt, and the negative prompt if there's a box for it",
+      ref: `/remakes/${A.id}/` + nearestFrame((p.start + p.end) / 2).file, refLabel: `${fmt(p.start)}–${fmt(p.end)} s of the original`,
+      steps: ["Choose <b>Image to Video</b>",
+              `Start frame: <b>picture${i + 1}.png</b>, end frame: <b>picture${i + 2}.png</b>. If your site has no end-frame box, use only the start frame`,
+              "Paste the prompt, and the negative prompt if there's a box for it",
               `Make 3–4 tries and download the best as <b>clip${i + 1}.mp4</b>`],
-      tags: ["Image to Video", `${sec} seconds`, `Ratio ${shape}`], prompt: clipPrompt(p), neg: true,
+      tags: ["Image to Video", `${sec} seconds`, `Ratio ${shape}`], prompt: clipPrompt(p, pts[i].desc, pts[i + 1].desc), neg: true,
       links: [["Kling", "https://klingai.com"], ["Hailuo", "https://hailuoai.video"]]});
   });
   return tasks;
@@ -990,6 +1072,7 @@ FIELDS.forEach(k => $(k).addEventListener("input", () => {
 $("aiAnswer").addEventListener("paste", () => setTimeout(fillFromAnswer, 0));
 $("aiAnswer").addEventListener("change", fillFromAnswer);
 $("videoFile").addEventListener("change", e => pickFile(e.target.files[0]));
+$("same").addEventListener("change", () => { S.same = $("same").checked; renderSame(); save(); });
 $("charpicFile").addEventListener("change", e => { uploadCharpic(e.target.files[0]); e.target.value = ""; });
 $("emojis").innerHTML = EMOJIS.map(e => `<button type="button" data-act="emoji" data-e="${e}" aria-label="Add ${e}">${e}</button>`).join("");
 

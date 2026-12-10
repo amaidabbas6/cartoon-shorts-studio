@@ -168,10 +168,10 @@ def _clean_crop(path, layout, out, max_w=None):
     return im
 
 
-def _frame_sheet(images, times, out):
+def _frame_sheet(images, times, out, cols=None, tw=None):
     """One picture with numbered, timestamped frames: easy to give to an AI chatbot."""
     portrait = images[0].height > images[0].width
-    cols, tw = (4, 240) if portrait else (3, 360)
+    cols, tw = (cols, tw) if cols else ((4, 240) if portrait else (3, 360))
     thumbs = [im.resize((tw, round(im.height * tw / im.width))) for im in images]
     th, pad = thumbs[0].height, 6
     rows = math.ceil(len(thumbs) / cols)
@@ -184,6 +184,42 @@ def _frame_sheet(images, times, out):
         d.rectangle([x, y, x + d.textlength(label, font=font) + 12, y + 30], fill=(0, 0, 0))
         d.text((x + 6, y + 3), label, font=font, fill=(255, 220, 80))
     sheet.save(out, quality=88)
+
+
+def frame_at(folder, t):
+    """A clean picture (no bars, no caption) of the original at t seconds, saved as
+    at_<t>.jpg in the remake's folder. Used for the pictures at each clip cut."""
+    a = json.load(open(os.path.join(folder, "analysis.json"), encoding="utf-8"))
+    t = max(0.0, min(float(t), a["duration"] - 0.1))
+    name = f"at_{t:.1f}.jpg"
+    out = os.path.join(folder, name)
+    if not os.path.exists(out):
+        raw = os.path.join(folder, f"_at_{t:.1f}.jpg")
+        _grab(os.path.join(folder, "original.mp4"), t, raw)
+        _clean_crop(raw, a["layout"], out)
+        os.remove(raw)
+    return name
+
+
+def seconds_sheet(folder):
+    """A frame sheet with one picture for every second of the original (at most 30),
+    each labelled with its time, so an AI can follow every movement."""
+    out = os.path.join(folder, "seconds.jpg")
+    if os.path.exists(out):
+        return "seconds.jpg"
+    a = json.load(open(os.path.join(folder, "analysis.json"), encoding="utf-8"))
+    dur, src = a["duration"], os.path.join(folder, "original.mp4")
+    step = max(1.0, dur / 30)
+    times = [round(i * step, 1) for i in range(int((dur - 0.1) / step) + 1)]
+    raw = [os.path.join(folder, f"_s{i:02d}.jpg") for i in range(len(times))]
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda x: _grab(src, *x), zip(times, raw)))
+    ims = [_clean_crop(r, a["layout"], r, max_w=480) for r in raw]
+    portrait = ims[0].height > ims[0].width
+    _frame_sheet(ims, times, out, *((6, 250) if portrait else (4, 340)))
+    for r in raw:
+        os.remove(r)
+    return "seconds.jpg"
 
 
 # ------------------------------------------------------------------ main

@@ -18,7 +18,7 @@ from werkzeug.utils import secure_filename
 
 from composer import compose
 from providers import MODELS, make_provider
-from remake import analyse
+from remake import analyse, frame_at, seconds_sheet
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(ROOT, "output")
@@ -236,6 +236,28 @@ def remake_get(rid):
     if not a:
         return jsonify(error="Not found"), 404
     return jsonify(analysis=a, state=_read_json(os.path.join(folder, "state.json"), None))
+
+
+@app.get("/api/remake/<rid>/seconds.jpg")
+def remake_seconds(rid):
+    """The one-picture-per-second frame sheet (made the first time it's asked for)."""
+    folder = _rdir(rid)
+    if not os.path.isfile(os.path.join(folder, "analysis.json")):
+        abort(404)
+    return send_from_directory(folder, seconds_sheet(folder))
+
+
+@app.get("/api/remake/<rid>/at/<t>.jpg")
+def remake_frame_at(rid, t):
+    """A clean frame of the original at t seconds, for the pictures at the clip cuts."""
+    folder = _rdir(rid)
+    try:
+        t = float(t)
+    except ValueError:
+        abort(404)
+    if not os.path.isfile(os.path.join(folder, "analysis.json")):
+        abort(404)
+    return send_from_directory(folder, frame_at(folder, t))
 
 
 @app.post("/api/remake/<rid>/state")
