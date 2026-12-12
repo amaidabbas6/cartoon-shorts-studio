@@ -22,3 +22,6 @@ characters/
 cartoon_videos/
 # Logos the app learned from your own clips (the Kling ones ship with the app)
 watermarks/learned_*
+
+# Your channel logo, banner and profile pictures (personal)
+logo/
