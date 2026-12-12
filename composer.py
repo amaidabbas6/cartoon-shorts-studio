@@ -155,10 +155,31 @@ def _clean(src, w, h, dur, how, log, work):
     return watermark.remove(src, work, w, h, logos), ""
 
 
+def _black_edges(src, dur):
+    """AI clips often fade in from or out to black. Return (start, end) of the part
+    without black frames at either edge, so joined clips never flash to black."""
+    p = subprocess.run([FFMPEG, "-hide_banner", "-i", src, "-an", "-vf",
+                        "blackdetect=d=0.03:pic_th=0.97:pix_th=0.10", "-f", "null", "-"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+    start, end = 0.0, dur
+    for m in re.finditer(r"black_start:([\d.]+) black_end:([\d.]+)", p.stderr):
+        b0, b1 = float(m.group(1)), float(m.group(2))
+        if b0 <= 0.1:                      # opens on black
+            start = max(start, b1)
+        if b1 >= dur - 0.2:                # ends on black
+            end = min(end, b0)
+    if end - start < min(1.0, dur * 0.5):  # mostly black: leave it alone
+        return 0.0, dur
+    return start, end
+
+
 def _normalise(src, dst, layout, video_h, keep_audio, log, video_top=None, clean="off"):
     """Scale one clip onto the 1080x1920 canvas with a uniform audio track."""
     w, h, dur, has_audio = probe(src)
     name = os.path.basename(src)
+    start, end = _black_edges(src, dur)
+    if start > 0 or end < dur:
+        log(f"  cutting black frames off {name} (keeping {start:.2f}s-{end:.2f}s)")
     src, vf = _clean(src, w, h, dur, clean, log, dst + ".clean.mp4")
     if layout == "fill":  # crop to fill the whole vertical frame
         vf += f"scale={W}:{H}:force_original_aspect_ratio=increase,crop={W}:{H}"
@@ -166,11 +187,11 @@ def _normalise(src, dst, layout, video_h, keep_audio, log, video_top=None, clean
         y = "(oh-ih)/2" if video_top is None else f"{video_top}+({video_h}-ih)/2"
         vf += f"scale={W}:{video_h}:force_original_aspect_ratio=decrease,pad={W}:{H}:(ow-iw)/2:{y}:black"
     vf += f",setsar=1,fps={FPS},format=yuv420p"
-    cmd = [FFMPEG, "-y", "-i", src]
+    cmd = [FFMPEG, "-y", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}", "-i", src]
     if keep_audio and has_audio:
         amap = ["-map", "0:v:0", "-map", "0:a:0"]
     else:
-        cmd += ["-f", "lavfi", "-t", f"{dur:.3f}", "-i", "anullsrc=r=44100:cl=stereo"]
+        cmd += ["-f", "lavfi", "-t", f"{end - start:.3f}", "-i", "anullsrc=r=44100:cl=stereo"]
         amap = ["-map", "0:v:0", "-map", "1:a:0"]
     cmd += ["-vf", vf, *amap, "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
             "-c:a", "aac", "-ar", "44100", "-ac", "2", "-b:a", "160k", "-shortest", dst]
